@@ -68,7 +68,7 @@
 <script>
 // 不具合の原因を画面に表示する（スマホでは開発者ツールが見られないため）
 function showFatal(msg) { var el = document.getElementById('fatal'); el.hidden = false; el.textContent += 'エラー: ' + msg + '\n'; }
-window.addEventListener('error', function (e) { showFatal((e.message || e) + (e.lineno ? ' (行 ' + e.lineno + ')' : '')); });
+window.addEventListener('error', function (e) { if (e.message === 'Script error.' && !e.lineno) return; showFatal((e.message || e) + (e.lineno ? ' (行 ' + e.lineno + ')' : '')); });
 window.addEventListener('unhandledrejection', function (e) { showFatal(e.reason && e.reason.message ? e.reason.message : String(e.reason)); });
 </script>
 <header>
@@ -228,7 +228,11 @@ window.addEventListener('unhandledrejection', function (e) { showFatal(e.reason 
 </main>
 
 <script>
+// 全体を関数で包む：ブラウザ（Bluefy など）が自前で入れる変数と名前がぶつからないようにする
+(function () {
 'use strict';
+window.__pftLoaded = true;
+try {
 // ============================================================
 // 定数
 // ============================================================
@@ -839,7 +843,14 @@ async function init() {
   });
   window.addEventListener('resize', () => { if (current && $('tab-analysis').classList.contains('active')) showAnalysis(current.pitch, current.saved); });
 }
-init();
+init().catch((e) => showFatal('起動中: ' + e.name + ': ' + e.message));
+} catch (e) {
+  showFatal('起動失敗: ' + e.name + ': ' + e.message);
+}
+})();
+</script>
+<script>
+if (!window.__pftLoaded) showFatal('メインのプログラムを読み込めませんでした（このブラウザが対応していない書き方があります）');
 </script>
 </body>
 </html>
