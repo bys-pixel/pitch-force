@@ -64,6 +64,13 @@
 </style>
 </head>
 <body>
+<div id="fatal" hidden style="background:#c62828;color:#fff;padding:8px 12px;font-size:13px;white-space:pre-wrap"></div>
+<script>
+// 不具合の原因を画面に表示する（スマホでは開発者ツールが見られないため）
+function showFatal(msg) { var el = document.getElementById('fatal'); el.hidden = false; el.textContent += 'エラー: ' + msg + '\n'; }
+window.addEventListener('error', function (e) { showFatal((e.message || e) + (e.lineno ? ' (行 ' + e.lineno + ')' : '')); });
+window.addEventListener('unhandledrejection', function (e) { showFatal(e.reason && e.reason.message ? e.reason.message : String(e.reason)); });
+</script>
 <header>
   <span id="connDot" class="dot"></span>
   <h1>Pitch Force Tracker</h1>
@@ -266,6 +273,9 @@ function openDB() {
     req.onupgradeneeded = () => req.result.createObjectStore('pitches', { keyPath: 'id', autoIncrement: true });
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => resolve(null);
+    req.onblocked = () => resolve(null);
+    // iPhone の一部ブラウザ（Bluefy 等）では応答が返らないことがあるので 2 秒で見切る
+    setTimeout(() => resolve(null), 2000);
   });
 }
 function dbTx(mode, fn) {
@@ -762,12 +772,14 @@ function buildCalibInputs() {
   $('setRfix').value = settings.rfix; $('setThr').value = settings.thr; $('setTrig').value = settings.trig;
 }
 
+function safe(fn) { try { fn(); } catch (e) { console.error(e); showFatal(e.message); } }
 async function init() {
-  loadSettings();
-  db = await openDB();
-  buildLiveBars();
-  buildCalibInputs();
+  // ボタンの登録を先に行い、保存機能などが失敗してもボタンは必ず動くようにする
+  safe(loadSettings);
+  safe(buildLiveBars);
+  safe(buildCalibInputs);
   if (!navigator.bluetooth) $('bleWarn').hidden = false;
+  openDB().then((d) => { db = d; if (!d) console.warn('IndexedDB が使えません（履歴の保存は無効）'); });
 
   document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
   $('btnConnect').addEventListener('click', () => {
