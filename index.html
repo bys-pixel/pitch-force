@@ -1,0 +1,833 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pitch Force Tracker</title>
+<meta name="theme-color" content="#0f172a">
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #ffffff; --text: #111827; --muted: #6b7280; --line: #e5e7eb;
+    --accent: #2563eb; --ok: #16a34a; --warn: #d97706; --ng: #dc2626;
+    --c0: #e11d48; --c1: #2563eb; --c2: #16a34a; --c3: #9333ea; --cg: #0f172a; --ca: #d97706;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b1020; --card: #141a2e; --text: #e5e7eb; --muted: #9ca3af; --line: #26304a;
+      --accent: #60a5fa; --c0: #fb7185; --c1: #60a5fa; --c2: #4ade80; --c3: #c084fc; --cg: #e5e7eb; --ca: #fbbf24;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; font-size: 15px; }
+  header { position: sticky; top: 0; z-index: 5; background: var(--card); border-bottom: 1px solid var(--line);
+           padding: 10px 16px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; flex: 1; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--ng); display: inline-block; }
+  .dot.on { background: var(--ok); }
+  nav { display: flex; background: var(--card); border-bottom: 1px solid var(--line); }
+  nav button { flex: 1; border: 0; background: none; padding: 10px 4px; font-size: 14px; color: var(--muted);
+               border-bottom: 3px solid transparent; }
+  nav button.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+  main { padding: 12px 16px 80px; max-width: 900px; margin: 0 auto; }
+  section { display: none; } section.active { display: block; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-bottom: 12px; }
+  .card h2 { font-size: 15px; margin: 0 0 8px; }
+  button.btn { border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 10px;
+               padding: 10px 14px; font-size: 15px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--ng); }
+  button:disabled { opacity: .45; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .bar { height: 120px; background: var(--bg); border-radius: 8px; position: relative; overflow: hidden; }
+  .bar > div { position: absolute; bottom: 0; left: 0; right: 0; }
+  .bar-label { text-align: center; font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .bar-val { text-align: center; font-variant-numeric: tabular-nums; font-size: 13px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .big { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  canvas { width: 100%; height: 220px; display: block; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { border-bottom: 1px solid var(--line); padding: 6px 4px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .tablewrap { overflow-x: auto; }
+  input, select, textarea { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+                            border-radius: 8px; padding: 8px; }
+  input[type=number] { width: 100px; }
+  label { font-size: 13px; color: var(--muted); }
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: var(--bg); }
+  .warnbox { border-left: 4px solid var(--warn); padding: 8px 10px; background: var(--bg); border-radius: 6px; font-size: 13px; }
+  .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .legend i { display: inline-block; width: 12px; height: 3px; vertical-align: middle; margin-right: 4px; }
+  tr.sel { background: var(--bg); }
+  .score { font-size: 40px; font-weight: 800; }
+</style>
+</head>
+<body>
+<header>
+  <span id="connDot" class="dot"></span>
+  <h1>Pitch Force Tracker</h1>
+  <span id="connText" class="muted">未接続</span>
+  <button id="btnConnect" class="btn primary">接続</button>
+</header>
+<nav>
+  <button data-tab="measure" class="active">計測</button>
+  <button data-tab="analysis">分析</button>
+  <button data-tab="history">履歴</button>
+  <button data-tab="settings">設定</button>
+</nav>
+<main>
+  <!-- 計測 -->
+  <section id="tab-measure" class="active">
+    <div class="card" id="bleWarn" hidden>
+      <div class="warnbox">このブラウザは Web Bluetooth に対応していません。Android は Chrome、iPhone は Bluefy ブラウザ、PC は Chrome / Edge で開いてください（https または localhost が必要）。下の「デモデータ」で画面だけ試せます。</div>
+    </div>
+    <div class="card">
+      <h2>計測モード</h2>
+      <div class="row" style="margin-bottom:8px">
+        <label>種類</label>
+        <select id="pitchType">
+          <option value="pitch">実投球</option>
+          <option value="shadow">シャドー（投げない）</option>
+          <option value="grip">握り試験</option>
+        </select>
+      </div>
+      <div class="row">
+        <button id="btnArm" class="btn primary" disabled>自動トリガー待機</button>
+        <button id="btnStart" class="btn" disabled>手動 2秒記録</button>
+        <button id="btnStop" class="btn danger" disabled>停止</button>
+        <button id="btnDemo" class="btn">デモデータ</button>
+      </div>
+      <p class="muted">自動トリガー：腕の角速度が閾値を超えた瞬間の前後1秒を自動で記録します。実投球・シャドーどちらでも使えます。</p>
+      <div class="row">
+        <span>状態: <b id="devState">-</b></span>
+        <span class="pill" id="rxInfo">受信 0</span>
+        <span class="pill" id="batInfo">電池 -</span>
+        <span class="pill" id="rateInfo">周期 -</span>
+      </div>
+    </div>
+    <div class="card">
+      <h2>現在値</h2>
+      <div class="grid4" id="liveBars"></div>
+      <div class="row" style="margin-top:10px">
+        <span>腕の角速度 <span class="big" id="liveGyro">-</span> dps</span>
+      </div>
+      <div class="row" style="margin-top:6px">
+        <label><input type="checkbox" id="liveToggle" checked> ライブ表示</label>
+      </div>
+    </div>
+  </section>
+
+  <!-- 分析 -->
+  <section id="tab-analysis">
+    <div class="card" id="noData"><p class="muted">まだデータがありません。計測するか、履歴から選んでください。</p></div>
+    <div id="analysisBody" hidden>
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <div>
+            <div class="muted" id="anTitle"></div>
+            <div class="muted">基準点 t=0 は腕の角速度ピーク</div>
+          </div>
+          <div style="text-align:right">
+            <div class="muted">お手本との類似度</div>
+            <div class="score" id="simScore">-</div>
+          </div>
+        </div>
+        <div id="anWarn"></div>
+      </div>
+      <div class="card">
+        <h2>指の荷重</h2>
+        <canvas id="chFsr"></canvas>
+        <div class="legend" id="lgFsr"></div>
+      </div>
+      <div class="card">
+        <h2>腕の動き（手首IMU）</h2>
+        <canvas id="chImu"></canvas>
+        <div class="legend"><span><i style="background:var(--cg)"></i>角速度の大きさ [dps]</span><span><i style="background:var(--ca)"></i>加速度の大きさ [g]（右軸×100）</span><span><i style="background:var(--muted)"></i>お手本（点線）</span></div>
+      </div>
+      <div class="card tablewrap">
+        <h2>指標</h2>
+        <table id="tblMetrics"></table>
+        <table id="tblImu" style="margin-top:10px"></table>
+      </div>
+      <div class="card" id="saveCard">
+        <h2>保存</h2>
+        <div class="row">
+          <label>球速 km/h（任意）</label><input type="number" id="inSpeed" step="0.1" min="0" max="200">
+          <input type="text" id="inMemo" placeholder="メモ" style="flex:1;min-width:120px">
+          <button id="btnSave" class="btn primary">保存</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="row">
+          <button id="btnCsv" class="btn">CSV書き出し</button>
+          <button id="btnSetRef" class="btn">この投球をお手本に設定</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 履歴 -->
+  <section id="tab-history">
+    <div class="card">
+      <h2>球速との関係</h2>
+      <canvas id="chScatter"></canvas>
+      <div class="row">
+        <label>横軸</label>
+        <select id="scatterX">
+          <option value="gyroPeak">腕の角速度ピーク</option>
+          <option value="f0">人差し指 最大</option>
+          <option value="f1">中指 最大</option>
+          <option value="f2">親指 最大（親指センサー使用時）</option>
+        </select>
+        <span class="muted" id="corrText"></span>
+      </div>
+    </div>
+    <div class="card tablewrap">
+      <h2>投球履歴</h2>
+      <table id="tblHistory"></table>
+      <div class="row" style="margin-top:8px">
+        <button id="btnExportAll" class="btn">全履歴CSV（指標）</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 設定 -->
+  <section id="tab-settings">
+    <div class="card">
+      <h2>自動トリガー</h2>
+      <div class="row"><label>閾値 [dps]</label><input type="number" id="setTrig" value="800" min="100" max="3900" step="50">
+        <button id="btnTrig" class="btn">デバイスへ送信</button></div>
+      <p class="muted">シャドーで反応しない時は下げる（例 500）。歩くだけで反応する時は上げる。</p>
+    </div>
+    <div class="card">
+      <h2>FSR 校正係数</h2>
+      <p class="muted">荷重[N] = k × コンダクタンス[µS]。k が 0 の指は ADC 生値のまま表示します。求め方は設計書「校正」を参照。</p>
+      <div id="calibInputs"></div>
+      <div class="row" style="margin-top:8px"><label>固定抵抗 [Ω]</label><input type="number" id="setRfix" value="10000"></div>
+      <div class="row" style="margin-top:8px"><label>接触判定しきい値 [ADC]</label><input type="number" id="setThr" value="150"></div>
+      <div class="row" style="margin-top:8px"><button id="btnSaveSettings" class="btn primary">設定を保存</button></div>
+    </div>
+    <div class="card">
+      <h2>校正用ライブ値</h2>
+      <p class="muted">既知の重りを載せた時の値を記録します（計測タブでライブ表示ON）。</p>
+      <table id="tblCalibLive"></table>
+    </div>
+    <div class="card">
+      <h2>データ</h2>
+      <button id="btnClearAll" class="btn danger">全履歴を削除</button>
+    </div>
+  </section>
+</main>
+
+<script>
+'use strict';
+// ============================================================
+// 定数
+// ============================================================
+const UUID = {
+  svc:    '4f9a0001-8c3e-4b7a-9d2e-1a2b3c4d5e6f',
+  ctrl:   '4f9a0002-8c3e-4b7a-9d2e-1a2b3c4d5e6f',
+  status: '4f9a0003-8c3e-4b7a-9d2e-1a2b3c4d5e6f',
+  data:   '4f9a0004-8c3e-4b7a-9d2e-1a2b3c4d5e6f',
+  live:   '4f9a0005-8c3e-4b7a-9d2e-1a2b3c4d5e6f',
+};
+const FINGERS = ['人差し指', '中指', '親指'];   // データの並び順。親指は任意
+const NF = 3;
+const activeIdx = (thumb) => (thumb ? [0, 1, 2] : [0, 1]);
+const GYRO_DPS = 0.140;      // dps/LSB (±4000dps)
+const ACC_G = 0.000488;      // g/LSB (±16g)
+const SAT_RAW = 32700;       // 飽和判定
+const ADC_MAX = 4095, VCC = 3.3;
+const TYPE_NAME = { pitch: '実投球', shadow: 'シャドー', grip: '握り試験' };
+const $ = (id) => document.getElementById(id);
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const COLORS = () => [css('--c0'), css('--c1'), css('--c2'), css('--c3')];
+
+// ============================================================
+// 設定（localStorage）
+// ============================================================
+const settings = { k: [0, 0, 0], rfix: 10000, thr: 150, trig: 800, refId: null };
+function loadSettings() {
+  try { Object.assign(settings, JSON.parse(localStorage.getItem('pft-settings') || '{}')); } catch (e) {}
+}
+function saveSettingsLS() {
+  try { localStorage.setItem('pft-settings', JSON.stringify(settings)); } catch (e) {}
+}
+
+// ============================================================
+// IndexedDB
+// ============================================================
+let db = null;
+function openDB() {
+  return new Promise((resolve) => {
+    let req;
+    try { req = indexedDB.open('pft', 1); } catch (e) { resolve(null); return; }
+    req.onupgradeneeded = () => req.result.createObjectStore('pitches', { keyPath: 'id', autoIncrement: true });
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => resolve(null);
+  });
+}
+function dbTx(mode, fn) {
+  return new Promise((resolve, reject) => {
+    if (!db) { reject(new Error('DBが使えません')); return; }
+    const tx = db.transaction('pitches', mode);
+    const st = tx.objectStore('pitches');
+    const r = fn(st);
+    tx.oncomplete = () => resolve(r && r.result);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+const dbAll = () => dbTx('readonly', (s) => s.getAll());
+const dbPut = (p) => dbTx('readwrite', (s) => s.put(p));
+const dbGet = (id) => dbTx('readonly', (s) => s.get(id));
+const dbDel = (id) => dbTx('readwrite', (s) => s.delete(id));
+const dbClear = () => dbTx('readwrite', (s) => s.clear());
+
+// ============================================================
+// BLE
+// ============================================================
+let dev = null, chCtrl = null;
+let rx = null;           // 受信中バッファ
+let lastStatus = {};
+let liveLatest = null;
+
+async function connect() {
+  if (dev && dev.gatt.connected) { dev.gatt.disconnect(); return; }
+  try {
+    dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [UUID.svc] }, { name: 'PitchForce' }], optionalServices: [UUID.svc] });
+    dev.addEventListener('gattserverdisconnected', onDisconnected);
+    setConn('接続中…', false);
+    const server = await dev.gatt.connect();
+    const svc = await server.getPrimaryService(UUID.svc);
+    chCtrl = await svc.getCharacteristic(UUID.ctrl);
+    const chStatus = await svc.getCharacteristic(UUID.status);
+    const chData = await svc.getCharacteristic(UUID.data);
+    const chLive = await svc.getCharacteristic(UUID.live);
+    chStatus.addEventListener('characteristicvaluechanged', (e) => onStatus(e.target.value));
+    chData.addEventListener('characteristicvaluechanged', (e) => onData(e.target.value));
+    chLive.addEventListener('characteristicvaluechanged', (e) => onLive(e.target.value));
+    await chStatus.startNotifications();
+    await chData.startNotifications();
+    await chLive.startNotifications();
+    onStatus(await chStatus.readValue());
+    setConn(dev.name || 'PitchForce', true);
+    if ($('liveToggle').checked) await send('LIVE1');
+    await send('TRIG=' + settings.trig);
+  } catch (e) {
+    console.error(e);
+    setConn('接続失敗: ' + e.message, false);
+  }
+}
+function onDisconnected() { setConn('切断', false); chCtrl = null; }
+function setConn(text, on) {
+  $('connText').textContent = text;
+  $('connDot').classList.toggle('on', on);
+  $('btnConnect').textContent = on ? '切断' : '接続';
+  for (const id of ['btnArm', 'btnStart', 'btnStop', 'btnTrig']) $(id).disabled = !on;
+}
+async function send(cmd) {
+  if (!chCtrl) return;
+  const data = new TextEncoder().encode(cmd);
+  if (chCtrl.writeValueWithResponse) await chCtrl.writeValueWithResponse(data);
+  else await chCtrl.writeValue(data);
+}
+
+function onStatus(dv) {
+  let s;
+  try { s = JSON.parse(new TextDecoder().decode(dv)); } catch (e) { return; }
+  const prev = lastStatus.st;
+  lastStatus = s;
+  const label = { IDLE: '待機', ARMED: 'トリガー待ち（投げてOK）', CAPTURING: '記録中', DONE: '記録完了' }[s.st] || s.st;
+  $('devState').textContent = label + (s.imu ? '' : ' / IMU未検出');
+  $('batInfo').textContent = s.bat > 0 ? `電池 ${(s.bat / 1000).toFixed(2)}V` : '電池 -';
+  if (s.dtmax) $('rateInfo').textContent = `周期 ${s.dtmin}〜${s.dtmax}µs 遅延${s.late}`;
+  if (s.st === 'DONE' && prev !== 'DONE' && !rx) {
+    rx = { n: s.n, pre: s.pre, hz: s.hz, samples: [], seqs: new Set(), timer: null, status: s };
+    send('GET');
+    rx.timer = setTimeout(finishRx, 8000);
+  }
+}
+function onData(dv) {
+  if (!rx) return;
+  const seq = dv.getUint16(0, true), cnt = dv.getUint8(2);
+  if (rx.seqs.has(seq)) return;
+  rx.seqs.add(seq);
+  for (let k = 0; k < cnt; k++) {
+    const o = 4 + k * 22;
+    if (o + 22 > dv.byteLength) break;
+    rx.samples.push({
+      seq, k,
+      t: dv.getInt32(o, true),
+      f: [dv.getUint16(o + 4, true), dv.getUint16(o + 6, true), dv.getUint16(o + 8, true)],
+      a: [dv.getInt16(o + 10, true), dv.getInt16(o + 12, true), dv.getInt16(o + 14, true)],
+      g: [dv.getInt16(o + 16, true), dv.getInt16(o + 18, true), dv.getInt16(o + 20, true)],
+    });
+  }
+  $('rxInfo').textContent = `受信 ${rx.samples.length}/${rx.n}`;
+  if (rx.samples.length >= rx.n) { clearTimeout(rx.timer); finishRx(); }
+}
+function finishRx() {
+  if (!rx) return;
+  const r = rx; rx = null;
+  r.samples.sort((x, y) => x.t - y.t);
+  if (r.samples.length < 10) { alert('受信データが少なすぎます'); return; }
+  const missing = r.n - r.samples.length;
+  const p = buildPitch(r.samples, r.hz, $('pitchType').value, r.status);
+  p.missing = missing;
+  showAnalysis(p, false);
+  switchTab('analysis');
+}
+function onLive(dv) {
+  if (dv.byteLength < 22) return;
+  liveLatest = {
+    f: [0, 1, 2].map((i) => dv.getUint16(4 + i * 2, true)),
+    g: [0, 1, 2].map((i) => dv.getInt16(16 + i * 2, true)),
+  };
+  renderLive();
+}
+
+// ============================================================
+// 変換・解析
+// ============================================================
+function conductanceUS(raw) {
+  const v = (raw / ADC_MAX) * VCC;
+  if (v <= 0.01) return 0;
+  const r = settings.rfix * (VCC - v) / v;   // FSR 抵抗
+  return r > 0 ? 1e6 / r : 0;
+}
+function fsrValue(raw, i) {
+  const k = settings.k[i];
+  return k > 0 ? k * conductanceUS(raw) : raw;
+}
+const fsrUnit = (i) => (settings.k[i] > 0 ? 'N' : 'ADC');
+
+function buildPitch(samples, hz, type, status) {
+  const n = samples.length;
+  const t = new Int32Array(n);
+  const f = [0, 1, 2].map(() => new Uint16Array(n));
+  const a = [0, 1, 2].map(() => new Int16Array(n));
+  const g = [0, 1, 2].map(() => new Int16Array(n));
+  samples.forEach((s, j) => {
+    t[j] = s.t;
+    for (let i = 0; i < NF; i++) f[i][j] = s.f[i];
+    for (let i = 0; i < 3; i++) { a[i][j] = s.a[i]; g[i][j] = s.g[i]; }
+  });
+  return { date: Date.now(), type, hz, t, f, a, g, speed: null, memo: '', dtmax: status ? status.dtmax : null, thumb: !!(status && status.thumb) };
+}
+
+function analyze(p) {
+  const n = p.t.length;
+  const gm = new Float32Array(n), am = new Float32Array(n);
+  let gSat = 0, aSat = 0;
+  for (let j = 0; j < n; j++) {
+    const gx = p.g[0][j], gy = p.g[1][j], gz = p.g[2][j];
+    const ax = p.a[0][j], ay = p.a[1][j], az = p.a[2][j];
+    gm[j] = Math.hypot(gx, gy, gz) * GYRO_DPS;
+    am[j] = Math.hypot(ax, ay, az) * ACC_G;
+    if (Math.abs(gx) > SAT_RAW || Math.abs(gy) > SAT_RAW || Math.abs(gz) > SAT_RAW) gSat++;
+    if (Math.abs(ax) > SAT_RAW || Math.abs(ay) > SAT_RAW || Math.abs(az) > SAT_RAW) aSat++;
+  }
+  let gPeakIdx = 0;
+  for (let j = 1; j < n; j++) if (gm[j] > gm[gPeakIdx]) gPeakIdx = j;
+  const t0 = p.t[gPeakIdx];
+  const tms = Array.from(p.t, (v) => (v - t0) / 1000);   // 角速度ピーク基準 [ms]
+  let aPeak = 0; for (let j = 0; j < n; j++) aPeak = Math.max(aPeak, am[j]);
+
+  const fingers = [];
+  let sumMax = 0;
+  const act = activeIdx(p.thumb);
+  for (let i = 0; i < NF; i++) {
+    const vals = Array.from(p.f[i], (raw) => fsrValue(raw, i));
+    let mi = 0; for (let j = 1; j < n; j++) if (vals[j] > vals[mi]) mi = j;
+    let cnt = 0, sum = 0, first = -1, last = -1;
+    for (let j = 0; j < n; j++) {
+      if (p.f[i][j] >= settings.thr) { cnt++; sum += vals[j]; if (first < 0) first = j; last = j; }
+    }
+    // リリース: ピーク後に最大値の20%を下回った最初の時刻
+    let rel = -1;
+    for (let j = mi; j < n; j++) if (vals[j] < vals[mi] * 0.2) { rel = j; break; }
+    const fm = {
+      max: vals[mi], peakT: tms[mi], mean: cnt ? sum / cnt : 0,
+      dur: cnt ? (cnt * 1000) / p.hz : 0,
+      onT: first >= 0 ? tms[first] : null, relT: rel >= 0 ? tms[rel] : null,
+      contact: cnt > 0, vals,
+    };
+    if (act.includes(i)) sumMax += fm.max;
+    fingers.push(fm);
+  }
+  fingers.forEach((fm, i) => (fm.share = act.includes(i) && sumMax > 0 ? (fm.max / sumMax) * 100 : null));
+  // 人差し指+中指のリリース（ボールが離れた推定時刻）
+  const relCandidates = [fingers[0].relT, fingers[1].relT].filter((v) => v !== null);
+  const releaseT = relCandidates.length ? Math.max(...relCandidates) : null;
+  return { gm, am, tms, gPeak: gm[gPeakIdx], aPeak, gSat, aSat, fingers, releaseT, act };
+}
+
+// お手本との類似度: 角速度ピーク基準 -400ms〜+200ms の |ω| 波形の相関
+function resampleCurve(an, from = -400, to = 200, step = 2) {
+  const out = [];
+  let j = 0;
+  for (let x = from; x <= to; x += step) {
+    while (j < an.tms.length - 1 && an.tms[j + 1] < x) j++;
+    if (x < an.tms[0] || x > an.tms[an.tms.length - 1]) { out.push(0); continue; }
+    const t1 = an.tms[j], t2 = an.tms[Math.min(j + 1, an.tms.length - 1)];
+    const v1 = an.gm[j], v2 = an.gm[Math.min(j + 1, an.gm.length - 1)];
+    out.push(t2 > t1 ? v1 + ((v2 - v1) * (x - t1)) / (t2 - t1) : v1);
+  }
+  return out;
+}
+function pearson(x, y) {
+  const n = Math.min(x.length, y.length);
+  if (n < 3) return null;
+  let mx = 0, my = 0; for (let i = 0; i < n; i++) { mx += x[i]; my += y[i]; } mx /= n; my /= n;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < n; i++) { const dx = x[i] - mx, dy = y[i] - my; sxy += dx * dy; sxx += dx * dx; syy += dy * dy; }
+  return sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : null;
+}
+function similarity(an, refAn) {
+  if (!refAn) return null;
+  const r = pearson(resampleCurve(an), resampleCurve(refAn));
+  if (r === null) return null;
+  const shape = Math.max(0, r);
+  const ratio = an.gPeak / refAn.gPeak;
+  const amp = Math.max(0, 1 - Math.abs(1 - ratio));   // ピークの大きさの近さ
+  return { score: Math.round(100 * (0.7 * shape + 0.3 * amp)), r, ratio };
+}
+
+// ============================================================
+// グラフ（依存ライブラリなしの canvas 描画）
+// ============================================================
+function setupCanvas(cv) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  cv.width = w * dpr; cv.height = h * dpr;
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  return { ctx, w, h };
+}
+function niceMax(v) {
+  if (v <= 0) return 1;
+  const e = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * e >= v) return m * e;
+  return 10 * e;
+}
+// series: [{x:[], y:[], color, dash, width}]
+function lineChart(cv, series, opt = {}) {
+  const { ctx, w, h } = setupCanvas(cv);
+  const L = 44, R = 10, T = 10, B = 24;
+  const xs = series.flatMap((s) => [s.x[0], s.x[s.x.length - 1]]).filter((v) => v !== undefined);
+  const xmin = opt.xmin ?? Math.min(...xs), xmax = opt.xmax ?? Math.max(...xs);
+  let ymax = opt.ymax ?? niceMax(Math.max(1e-9, ...series.map((s) => Math.max(...s.y))));
+  const X = (x) => L + ((x - xmin) / (xmax - xmin || 1)) * (w - L - R);
+  const Y = (y) => h - B - (y / ymax) * (h - T - B);
+  ctx.font = '11px system-ui'; ctx.fillStyle = css('--muted'); ctx.strokeStyle = css('--line'); ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const yv = (ymax * i) / 4, yy = Y(yv);
+    ctx.beginPath(); ctx.moveTo(L, yy); ctx.lineTo(w - R, yy); ctx.stroke();
+    ctx.textAlign = 'right'; ctx.fillText(yv >= 100 ? yv.toFixed(0) : yv.toFixed(1), L - 4, yy + 4);
+  }
+  const step = niceMax((xmax - xmin) / 6);
+  ctx.textAlign = 'center';
+  for (let x = Math.ceil(xmin / step) * step; x <= xmax; x += step) ctx.fillText(Math.round(x), X(x), h - 6);
+  if (xmin < 0 && xmax > 0) { ctx.strokeStyle = css('--muted'); ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(X(0), T); ctx.lineTo(X(0), h - B); ctx.stroke(); ctx.setLineDash([]); }
+  if (opt.markX != null) { ctx.strokeStyle = css('--warn'); ctx.beginPath(); ctx.moveTo(X(opt.markX), T); ctx.lineTo(X(opt.markX), h - B); ctx.stroke(); }
+  if (opt.xlabel) { ctx.textAlign = 'right'; ctx.fillText(opt.xlabel, w - R, h - B - 4); }
+  for (const s of series) {
+    ctx.strokeStyle = s.color; ctx.lineWidth = s.width || 1.6; ctx.setLineDash(s.dash || []);
+    ctx.beginPath();
+    let started = false;
+    for (let i = 0; i < s.x.length; i++) {
+      if (s.x[i] < xmin || s.x[i] > xmax) continue;
+      const px = X(s.x[i]), py = Y(Math.min(s.y[i], ymax));
+      if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
+    }
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+}
+function scatterChart(cv, pts, xlabel) {
+  const { ctx, w, h } = setupCanvas(cv);
+  const L = 44, R = 10, T = 10, B = 24;
+  ctx.font = '11px system-ui'; ctx.fillStyle = css('--muted');
+  if (pts.length === 0) { ctx.fillText('球速を入力した投球がまだありません', L, h / 2); return; }
+  const xmin = Math.min(...pts.map((p) => p.x)) * 0.95, xmax = Math.max(...pts.map((p) => p.x)) * 1.05;
+  const ymin = Math.min(...pts.map((p) => p.y)) - 3, ymax = Math.max(...pts.map((p) => p.y)) + 3;
+  const X = (x) => L + ((x - xmin) / (xmax - xmin || 1)) * (w - L - R);
+  const Y = (y) => h - B - ((y - ymin) / (ymax - ymin || 1)) * (h - T - B);
+  ctx.strokeStyle = css('--line');
+  ctx.beginPath(); ctx.moveTo(L, T); ctx.lineTo(L, h - B); ctx.lineTo(w - R, h - B); ctx.stroke();
+  ctx.textAlign = 'right'; ctx.fillText(ymax.toFixed(0), L - 4, T + 8); ctx.fillText(ymin.toFixed(0), L - 4, h - B);
+  ctx.textAlign = 'center'; ctx.fillText(xmin.toFixed(0), L + 10, h - 6); ctx.fillText(xmax.toFixed(0), w - R - 10, h - 6);
+  ctx.fillText(xlabel + ' →  / 縦: 球速 km/h', w / 2, h - 6);
+  ctx.fillStyle = css('--accent');
+  for (const p of pts) { ctx.beginPath(); ctx.arc(X(p.x), Y(p.y), 4, 0, Math.PI * 2); ctx.fill(); }
+}
+
+// ============================================================
+// 画面: 計測（ライブ）
+// ============================================================
+function buildLiveBars() {
+  const c = COLORS();
+  $('liveBars').innerHTML = FINGERS.map((name, i) =>
+    `<div id="lbw${i}"><div class="bar"><div id="lb${i}" style="height:0;background:${c[i]}"></div></div>
+     <div class="bar-label">${name}</div><div class="bar-val" id="lv${i}">-</div></div>`).join('');
+}
+function renderLive() {
+  if (!liveLatest) return;
+  const act = activeIdx(lastStatus.thumb);
+  $('lbw2').hidden = !lastStatus.thumb;
+  for (const i of act) {
+    const raw = liveLatest.f[i];
+    $('lb' + i).style.height = ((raw / ADC_MAX) * 100).toFixed(1) + '%';
+    const v = fsrValue(raw, i);
+    $('lv' + i).textContent = settings.k[i] > 0 ? v.toFixed(1) + ' N' : String(raw);
+  }
+  $('liveGyro').textContent = (Math.hypot(...liveLatest.g) * GYRO_DPS).toFixed(0);
+  $('tblCalibLive').innerHTML = '<tr><th>指</th><th>ADC</th><th>電圧 V</th><th>コンダクタンス µS</th></tr>' +
+    act.map((i) => {
+      const n = FINGERS[i], raw = liveLatest.f[i];
+      return `<tr><td>${n}</td><td>${raw}</td><td>${((raw / ADC_MAX) * VCC).toFixed(3)}</td><td>${conductanceUS(raw).toFixed(1)}</td></tr>`;
+    }).join('');
+}
+
+// ============================================================
+// 画面: 分析
+// ============================================================
+let current = null;      // 表示中の投球 {pitch, an, saved}
+let refCache = null;     // {id, an}
+
+async function getRefAnalysis() {
+  if (!settings.refId) return null;
+  if (refCache && refCache.id === settings.refId) return refCache;
+  try {
+    const p = await dbGet(settings.refId);
+    if (!p) return null;
+    refCache = { id: p.id, an: analyze(p) };
+    return refCache;
+  } catch (e) { return null; }
+}
+
+async function showAnalysis(p, saved) {
+  const an = analyze(p);
+  current = { pitch: p, an, saved };
+  $('noData').hidden = true; $('analysisBody').hidden = false;
+  $('saveCard').hidden = saved;
+  $('inSpeed').value = p.speed ?? ''; $('inMemo').value = p.memo || '';
+  const d = new Date(p.date);
+  $('anTitle').textContent = `${d.toLocaleString('ja-JP')} / ${TYPE_NAME[p.type] || p.type}` + (p.no ? ` / #${p.no}` : '') + (p.speed ? ` / ${p.speed} km/h` : '');
+
+  const warns = [];
+  if (an.gSat > 0) warns.push(`角速度が測定上限（±4000dps）に達したサンプルが ${an.gSat} 個あります。ピーク値は実際より小さく出ています。`);
+  if (an.aSat > 0) warns.push(`加速度が測定上限（±16g）に達したサンプルが ${an.aSat} 個あります。`);
+  if (p.missing > 0) warns.push(`BLE転送で ${p.missing} サンプル欠損しました。`);
+  if (p.dtmax && p.dtmax > 3000) warns.push(`サンプリング周期の乱れ（最大 ${p.dtmax}µs）がありました。`);
+  $('anWarn').innerHTML = warns.map((w) => `<div class="warnbox" style="margin-top:6px">${w}</div>`).join('');
+
+  const ref = await getRefAnalysis();
+  const isRef = saved && p.id === settings.refId;
+  const sim = ref && !isRef ? similarity(an, ref.an) : null;
+  $('simScore').textContent = isRef ? 'お手本' : sim ? sim.score : '-';
+
+  const c = COLORS();
+  lineChart($('chFsr'), an.act.map((i) => ({ x: an.tms, y: an.fingers[i].vals, color: c[i] })), { xmin: -600, xmax: 400, markX: an.releaseT, xlabel: 'ms' });
+  $('lgFsr').innerHTML = an.act.map((i) => `<span><i style="background:${c[i]}"></i>${FINGERS[i]}</span>`).join('') + '<span><i style="background:var(--warn)"></i>推定リリース</span>';
+  const imuSeries = [
+    { x: an.tms, y: Array.from(an.gm), color: css('--cg'), width: 2 },
+    { x: an.tms, y: Array.from(an.am, (v) => v * 100), color: css('--ca') },
+  ];
+  if (ref && !isRef) imuSeries.unshift({ x: ref.an.tms, y: Array.from(ref.an.gm), color: css('--muted'), dash: [5, 4] });
+  lineChart($('chImu'), imuSeries, { xmin: -600, xmax: 400, ymax: 4000, markX: an.releaseT, xlabel: 'ms' });
+
+  const fmt = (v, dg = 0) => (v === null || v === undefined ? '-' : Number(v).toFixed(dg));
+  $('tblMetrics').innerHTML = '<tr><th>指</th><th>最大</th><th>平均(接触中)</th><th>ピーク時刻ms</th><th>接触時間ms</th><th>離れた時刻ms</th><th>荷重比%</th></tr>' +
+    an.act.map((i) => an.fingers[i]).map((fm, j) => [fm, an.act[j]]).map(([fm, i]) => `<tr><td>${FINGERS[i]}</td><td>${fmt(fm.max, settings.k[i] > 0 ? 1 : 0)} ${fsrUnit(i)}</td><td>${fmt(fm.mean, 1)}</td><td>${fm.contact ? fmt(fm.peakT) : '-'}</td><td>${fmt(fm.dur)}</td><td>${fmt(fm.relT)}</td><td>${fmt(fm.share, 1)}</td></tr>`).join('');
+  $('tblImu').innerHTML = `<tr><th>腕の指標</th><th>値</th></tr>
+    <tr><td>腕の角速度ピーク</td><td>${fmt(an.gPeak)} dps${an.gSat ? '（飽和）' : ''}</td></tr>
+    <tr><td>加速度ピーク</td><td>${fmt(an.aPeak, 1)} g${an.aSat ? '（飽和）' : ''}</td></tr>
+    <tr><td>推定リリース（角速度ピーク基準）</td><td>${fmt(an.releaseT)} ms</td></tr>
+    <tr><td>お手本とのピーク比</td><td>${sim ? (sim.ratio * 100).toFixed(0) + ' %' : '-'}</td></tr>
+    <tr><td>お手本との波形相関 r</td><td>${sim ? sim.r.toFixed(3) : '-'}</td></tr>`;
+}
+
+async function saveCurrent() {
+  if (!current || current.saved) return;
+  const p = current.pitch;
+  const sp = parseFloat($('inSpeed').value);
+  p.speed = isFinite(sp) && sp > 0 ? sp : null;
+  p.memo = $('inMemo').value;
+  const all = await dbAll().catch(() => []);
+  const today = new Date().toDateString();
+  p.no = all.filter((x) => new Date(x.date).toDateString() === today).length + 1;
+  const an = current.an;
+  p.summary = { thumb: !!p.thumb, gyroPeak: an.gPeak, aPeak: an.aPeak, f: an.fingers.map((f) => f.max), sat: an.gSat + an.aSat };
+  try {
+    p.id = await dbPut(p);
+    current.saved = true;
+    $('saveCard').hidden = true;
+    await renderHistory();
+    alert(`保存しました（本日 #${p.no}）`);
+  } catch (e) { alert('保存に失敗: ' + e.message); }
+}
+
+function toCsv(p) {
+  const lines = [`# PitchForceTracker,date=${new Date(p.date).toISOString()},type=${p.type},hz=${p.hz},speed_kmh=${p.speed ?? ''},gyro_dps_per_lsb=${GYRO_DPS},acc_g_per_lsb=${ACC_G}`,
+    't_us,index,middle,thumb,ax,ay,az,gx,gy,gz'];
+  for (let j = 0; j < p.t.length; j++) {
+    lines.push([p.t[j], p.f[0][j], p.f[1][j], p.f[2][j], p.a[0][j], p.a[1][j], p.a[2][j], p.g[0][j], p.g[1][j], p.g[2][j]].join(','));
+  }
+  return lines.join('\n');
+}
+function download(name, text) {
+  const blob = new Blob([text], { type: 'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+// ============================================================
+// 画面: 履歴
+// ============================================================
+async function renderHistory() {
+  let all = [];
+  try { all = await dbAll(); } catch (e) {}
+  all.sort((a, b) => b.date - a.date);
+  const rows = all.map((p) => {
+    const s = p.summary || {};
+    const d = new Date(p.date);
+    const isRef = p.id === settings.refId;
+    return `<tr data-id="${p.id}" class="${current && current.pitch.id === p.id ? 'sel' : ''}">
+      <td>${d.toLocaleDateString('ja-JP')} ${d.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}${isRef ? ' ★' : ''}</td>
+      <td>#${p.no ?? '-'}</td><td>${TYPE_NAME[p.type] || ''}</td><td>${p.speed ?? '-'}</td>
+      <td>${s.gyroPeak ? s.gyroPeak.toFixed(0) : '-'}</td>
+      ${[0, 1, 2].map((i) => `<td>${s.f && s.f[i] != null && (i < 2 || p.thumb) ? s.f[i].toFixed(0) : '-'}</td>`).join('')}
+      <td><button class="btn" data-act="view">表示</button> <button class="btn danger" data-act="del">削除</button></td></tr>`;
+  }).join('');
+  $('tblHistory').innerHTML = '<tr><th>日時</th><th>No</th><th>種類</th><th>球速</th><th>角速度</th><th>人差</th><th>中</th><th>親</th><th></th></tr>' + rows;
+
+  // 散布図（実投球で球速入力ありのみ）
+  const key = $('scatterX').value;
+  const pts = all.filter((p) => p.speed && p.summary && p.type === 'pitch' && (key !== 'f2' || p.thumb)).map((p) => ({
+    x: key === 'gyroPeak' ? p.summary.gyroPeak : p.summary.f[Number(key.slice(1))], y: p.speed,
+  }));
+  scatterChart($('chScatter'), pts, $('scatterX').selectedOptions[0].textContent);
+  const r = pearson(pts.map((p) => p.x), pts.map((p) => p.y));
+  $('corrText').textContent = pts.length >= 5 && r !== null ? `相関係数 r = ${r.toFixed(2)}（n=${pts.length}）` : `n=${pts.length}（相関は5球以上で表示）`;
+  return all;
+}
+
+// ============================================================
+// デモデータ（デバイスなしで画面確認用の合成波形）
+// ============================================================
+function demoPitch() {
+  const hz = 500, n = 1000, pre = 500;
+  const samples = [];
+  const peak = 2600 + Math.random() * 900;  // dps
+  const jitter = (Math.random() - 0.5) * 40;
+  for (let j = 0; j < n; j++) {
+    const tms = (j - pre) * 2;
+    const x = tms - 80 + jitter;  // 角速度ピークはトリガー後 ~80ms
+    const w = peak * Math.exp(-(x * x) / (2 * 45 * 45)) + 150 * Math.exp(-((x + 250) ** 2) / (2 * 120 * 120));
+    const acc = 1 + 12 * Math.exp(-((x + 25) ** 2) / (2 * 20 * 20));
+    const grip = (base, relShift) => {
+      const rel = x + relShift;
+      let v = base;
+      if (rel > -60 && rel < 0) v = base + (1 - base / 3000) * 2200 * Math.sin(((rel + 60) / 60) * Math.PI / 2);
+      if (rel >= 0) v = Math.max(0, (base + 2200) * Math.exp(-rel / 6));
+      return Math.min(4095, Math.max(0, v + (Math.random() - 0.5) * 30));
+    };
+    const ux = w / Math.sqrt(3) / GYRO_DPS;
+    samples.push({
+      t: tms * 1000,
+      f: [grip(1300, 5), grip(1500, 8), grip(900, -10)].map(Math.round),
+      a: [acc * 0.6, acc * 0.6, acc * 0.5].map((v) => Math.round(v / ACC_G)),
+      g: [ux, ux, ux].map((v) => Math.max(-32768, Math.min(32767, Math.round(v)))),
+    });
+  }
+  return buildPitch(samples, hz, $('pitchType').value, { thumb: 0 });
+}
+
+// ============================================================
+// 初期化・イベント
+// ============================================================
+function switchTab(name) {
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('main section').forEach((s) => s.classList.toggle('active', s.id === 'tab-' + name));
+  if (name === 'analysis' && current) showAnalysis(current.pitch, current.saved);
+  if (name === 'history') renderHistory();
+}
+
+function buildCalibInputs() {
+  $('calibInputs').innerHTML = FINGERS.map((n, i) =>
+    `<div class="row" style="margin-top:6px"><label style="width:70px">${n} k</label><input type="number" step="0.0001" min="0" id="k${i}" value="${settings.k[i]}"> <span class="muted">N/µS</span></div>`).join('');
+  $('setRfix').value = settings.rfix; $('setThr').value = settings.thr; $('setTrig').value = settings.trig;
+}
+
+async function init() {
+  loadSettings();
+  db = await openDB();
+  buildLiveBars();
+  buildCalibInputs();
+  if (!navigator.bluetooth) $('bleWarn').hidden = false;
+
+  document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+  $('btnConnect').addEventListener('click', () => {
+    if (!navigator.bluetooth) { alert('Web Bluetooth非対応のブラウザです'); return; }
+    connect();
+  });
+  $('btnArm').addEventListener('click', () => send('ARM'));
+  $('btnStart').addEventListener('click', () => send('START'));
+  $('btnStop').addEventListener('click', () => send('STOP'));
+  $('btnDemo').addEventListener('click', () => { showAnalysis(demoPitch(), false); switchTab('analysis'); });
+  $('liveToggle').addEventListener('change', (e) => send(e.target.checked ? 'LIVE1' : 'LIVE0'));
+  $('btnSave').addEventListener('click', saveCurrent);
+  $('btnCsv').addEventListener('click', () => current && download(`pitch_${new Date(current.pitch.date).toISOString().replace(/[:.]/g, '-')}.csv`, toCsv(current.pitch)));
+  $('btnSetRef').addEventListener('click', async () => {
+    if (!current) return;
+    if (!current.saved) { alert('先に保存してください'); return; }
+    settings.refId = current.pitch.id; refCache = null; saveSettingsLS();
+    await showAnalysis(current.pitch, true);
+    alert('お手本に設定しました。以後の投球はこの波形との類似度を表示します。');
+  });
+  $('tblHistory').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button'); if (!btn) return;
+    const id = Number(btn.closest('tr').dataset.id);
+    if (btn.dataset.act === 'view') {
+      const p = await dbGet(id);
+      if (p) { await showAnalysis(p, true); switchTab('analysis'); }
+    } else if (btn.dataset.act === 'del') {
+      if (!confirm('この投球を削除しますか？（元に戻せません）')) return;
+      await dbDel(id);
+      if (settings.refId === id) { settings.refId = null; saveSettingsLS(); }
+      renderHistory();
+    }
+  });
+  $('scatterX').addEventListener('change', renderHistory);
+  $('btnExportAll').addEventListener('click', async () => {
+    const all = await dbAll().catch(() => []);
+    const lines = ['date,no,type,speed_kmh,gyro_peak_dps,acc_peak_g,index_max,middle_max,thumb_max,memo'];
+    for (const p of all) {
+      const s = p.summary || { f: [] };
+      lines.push([new Date(p.date).toISOString(), p.no, p.type, p.speed ?? '', s.gyroPeak?.toFixed(0), s.aPeak?.toFixed(2), ...[0, 1, 2].map((i) => (i < 2 || p.thumb ? s.f[i]?.toFixed(1) : '')), JSON.stringify(p.memo || '')].join(','));
+    }
+    download('pitch_history.csv', lines.join('\n'));
+  });
+  $('btnTrig').addEventListener('click', () => {
+    settings.trig = Number($('setTrig').value) || 800; saveSettingsLS(); send('TRIG=' + settings.trig);
+  });
+  $('btnSaveSettings').addEventListener('click', () => {
+    settings.k = [0, 1, 2].map((i) => Math.max(0, Number($('k' + i).value) || 0));
+    settings.rfix = Number($('setRfix').value) || 10000;
+    settings.thr = Number($('setThr').value) || 150;
+    saveSettingsLS(); refCache = null;
+    alert('保存しました');
+  });
+  $('btnClearAll').addEventListener('click', async () => {
+    if (!confirm('全履歴を削除します。元に戻せません。よろしいですか？')) return;
+    await dbClear(); settings.refId = null; saveSettingsLS(); renderHistory();
+  });
+  window.addEventListener('resize', () => { if (current && $('tab-analysis').classList.contains('active')) showAnalysis(current.pitch, current.saved); });
+}
+init();
+</script>
+</body>
+</html>
